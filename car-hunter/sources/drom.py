@@ -41,24 +41,31 @@ def parse_list(page: str) -> list[Listing]:
             continue
         loc = _LOC.search(blk)
         rating = _RATING.search(blk)
+        city = _text(loc.group(1)) if loc else ""
+        km = re.search(r"≈\s*([\d\s]+)\s*км", city)
         out.append(Listing(
             source="drom", id=u.group(5), url=u.group(1),
             brand=u.group(3), model=u.group(4), year=int(ym.group(1)),
-            price=price, title=title, city=_text(loc.group(1)) if loc else "",
+            price=price, title=title, city=city,
             broken='bull_label_broken' in blk,
             nodocs='bull_label_nodocs' in blk,
             sold='bull_sold' in blk,
             rating=rating.group(1) if rating else "",
+            extra={"km": int(re.sub(r"\s", "", km.group(1))) if km else 0},
         ))
     return out
 
 
 def search_url(brand: str, max_price: int, page: int = 1, order: str = "",
-               min_year: int | None = None, damaged: bool = False) -> str:
-    path = f"{BASE}/{BRAND_SLUG[brand]}/do-{max_price}/all/"
+               min_year: int | None = None, damaged: bool = False,
+               city: str = "", radius_km: int = 0) -> str:
+    region = f"{city}/" if city else ""
+    path = f"{BASE}/{region}{BRAND_SLUG[brand]}/do-{max_price}/all/"
     if page > 1:
         path += f"page{page}/"
-    q = ["unsold=1"]
+    q = ["unsold=1"]  # только непроданные
+    if city and radius_km:
+        q.append(f"distance={radius_km}")
     if order:
         q.append(f"order={order}")
     if min_year:
@@ -71,8 +78,9 @@ def search_url(brand: str, max_price: int, page: int = 1, order: str = "",
 class Drom:
     name = "drom"
 
-    def __init__(self, http: Http):
+    def __init__(self, http: Http, city: str = "", radius_km: int = 0):
         self.http = http
+        self.city, self.radius_km = city, radius_km
 
     def fetch(self, url: str) -> str:
         r = self.http.get(url)
@@ -87,11 +95,14 @@ class Drom:
         variants = [dict(order="price_category"), dict(order=""), dict(order="", damaged=True)]
         for v in variants:
             for p in range(1, pages + 1):
-                items = parse_list(self.fetch(search_url(brand, max_price, p, min_year=min_year, **v)))
+                items = parse_list(self.fetch(search_url(brand, max_price, p, min_year=min_year,
+                                                         city=self.city, radius_km=self.radius_km, **v)))
                 if not items:
                     break
                 for it in items:
-                    if it.id not in seen and not it.sold:
+                    # Дром округляет радиус вверх (500→1000 км), поэтому дорезаем по точному расстоянию
+                    too_far = self.radius_km and it.extra.get("km", 0) > self.radius_km
+                    if it.id not in seen and not it.sold and not too_far:
                         seen.add(it.id)
                         res.append(it)
         return res
@@ -109,3 +120,10 @@ class Drom:
                 break
             prices += [i.price for i in items if not i.broken and not i.nodocs]
         return robust_median(prices), len(prices)
+
+    def is_active(self, url: str) -> bool:
+        """Объявление ещё продаётся (не снято и не помечено проданным)."""
+        page = self.fetch(url)
+        low = page.lower()
+        return not ("bull_sold" in page or "снято с продажи" in low or "объявление удалено" in low
+                    or "автомобиль продан" in low or "объявление не найдено" in low)

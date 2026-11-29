@@ -67,7 +67,7 @@ class Hunter:
     def __init__(self, cfg: dict):
         self.cfg = cfg
         self.store = Store()
-        self.drom = Drom(Http())
+        self.drom = Drom(Http(), cfg.get("home_city", ""), cfg.get("radius_km", 0))
         self.sources = []
         if cfg["sources"].get("drom"):
             self.sources.append(self.drom)
@@ -119,6 +119,13 @@ class Hunter:
                     disc = 100 - l.price * 100 // m if m else 0
                     if (m >= c["min_market"] and m <= c.get("max_market", 10**9)
                             and disc <= c.get("max_discount", 100) and n >= 4):
+                        # перед отправкой убеждаемся, что машина ещё не продана
+                        if l.source == "drom":
+                            try:
+                                if not self.drom.is_active(l.url):
+                                    continue
+                            except Exception:
+                                pass
                         l.extra["market_n"] = n
                         self.store.add(l, m)
                         hits.append((l, m))
@@ -145,21 +152,21 @@ class Hunter:
         rows = self.store.all_found()
         with open(os.path.join(HERE, "found.csv"), "w", newline="", encoding="utf-8-sig") as f:
             w = csv.writer(f, delimiter=";")
-            w.writerow(["найдено", "площадка", "авто", "год", "цена", "рынок", "скидка %", "битая", "город", "ссылка"])
+            w.writerow(["найдено", "площадка", "авто", "год", "цена", "рынок", "скидка %", "битая", "город", "со слов продавца", "ссылка"])
             for l, m, ts in rows:
                 w.writerow([datetime.fromtimestamp(ts).strftime("%d.%m %H:%M"), l.source, l.title, l.year, l.price, m,
-                            100 - l.price * 100 // max(m, 1), "да" if l.broken else "", l.city, l.url])
+                            100 - l.price * 100 // max(m, 1), "да" if l.broken else "", l.city, l.extra.get("note", ""), l.url])
         trs = "\n".join(
             f"<tr><td>{datetime.fromtimestamp(ts):%d.%m %H:%M}</td><td>{l.source}</td><td>{html.escape(l.title)}</td>"
             f"<td>{l.price:,}</td><td>{m:,}</td><td>−{100 - l.price * 100 // max(m, 1)}%</td>"
-            f"<td>{'🔧' if l.broken else ''}</td><td>{html.escape(l.city)}</td>"
+            f"<td>{'🔧' if l.broken else ''}</td><td>{html.escape(l.city)}</td><td>{html.escape(l.extra.get('note', ''))}</td>"
             f"<td><a href='{l.url}' target=_blank>открыть</a></td></tr>".replace(",", " ")
             for l, m, ts in rows)
         page = f"""<!doctype html><meta charset=utf-8><title>Car Hunter</title>
 <style>body{{font-family:sans-serif;margin:16px}}table{{border-collapse:collapse;width:100%}}
 td,th{{border-bottom:1px solid #ddd;padding:6px;text-align:left}}</style>
 <h2>Найдено: {len(rows)}</h2><table><tr><th>Когда</th><th>Сайт</th><th>Авто</th><th>Цена ₽</th>
-<th>Рынок ₽</th><th>Ниже</th><th>Битая</th><th>Город</th><th></th></tr>{trs}</table>"""
+<th>Рынок ₽</th><th>Ниже</th><th>Битая</th><th>Город</th><th>Со слов продавца</th><th></th></tr>{trs}</table>"""
         with open(os.path.join(HERE, "report.html"), "w", encoding="utf-8") as f:
             f.write(page)
 
