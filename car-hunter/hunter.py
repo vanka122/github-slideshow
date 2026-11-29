@@ -116,7 +116,9 @@ class Hunter:
                     if l.nodocs and not c["include_nodocs"]:
                         continue
                     m, n = self.market(l)
-                    if m >= c["min_market"] and n >= 4:
+                    disc = 100 - l.price * 100 // m if m else 0
+                    if (m >= c["min_market"] and m <= c.get("max_market", 10**9)
+                            and disc <= c.get("max_discount", 100) and n >= 4):
                         l.extra["market_n"] = n
                         self.store.add(l, m)
                         hits.append((l, m))
