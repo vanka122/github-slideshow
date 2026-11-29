@@ -14,7 +14,7 @@ radius_km: 600             # искать не дальше стольких к�
 sources:
   drom: true
   autoru: true
-  avito: false             # нужен Playwright + окно браузера, см. README
+  avito: true              # нужен Playwright + окно браузера, см. README (радиус у Авито максимум 500 км)
 pages_per_search: 3        # сколько страниц листинга смотреть на каждую марку
 interval_minutes: 20       # как часто повторять в режиме мониторинга
 

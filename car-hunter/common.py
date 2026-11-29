@@ -116,3 +116,23 @@ def norm_model(raw: str) -> str:
     m = re.sub(r"[\s-]*class$", "-class", m)
     m = m.replace(" ", "_")
     return m
+
+
+# ---- гео ---------------------------------------------------------------------
+import math  # noqa: E402
+
+# город: (слаг Дрома, слаг Авито, geo_id Авто.ру, широта, долгота)
+CITIES = {
+    "novokuznetsk": ("novokuznetsk", "novokuznetsk", 237, 53.7557, 87.1099),
+    "kemerovo": ("kemerovo", "kemerovo", 64, 55.3547, 86.0873),
+    "novosibirsk": ("novosibirsk", "novosibirsk", 65, 55.0302, 82.9204),
+    "barnaul": ("barnaul", "barnaul", 197, 53.3474, 83.7784),
+}
+
+
+def km_between(lat1, lon1, lat2, lon2) -> float:
+    r = 6371.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = p2 - p1, math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.asin(math.sqrt(a)) * 1.2  # *1.2 — грубая поправка «по дороге»

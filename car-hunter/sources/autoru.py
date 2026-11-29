@@ -6,7 +6,7 @@
 """
 from __future__ import annotations
 
-from common import Http, Listing, norm_model, robust_median
+from common import CITIES, Http, Listing, km_between, norm_model, robust_median
 
 BASE = "https://auto.ru"
 MARK = {
@@ -19,8 +19,9 @@ MARK_BACK = {v: k for k, v in MARK.items()}
 class AutoRu:
     name = "autoru"
 
-    def __init__(self, http: Http, cookie: str = ""):
+    def __init__(self, http: Http, cookie: str = "", city: str = "", radius_km: int = 0):
         self.http = http
+        self.city, self.radius_km = CITIES.get(city), radius_km
         self.ready = False
         if cookie:
             self.http.s.headers["Cookie"] = cookie
@@ -64,7 +65,9 @@ class AutoRu:
             return None
         state = o.get("state", {})
         url = f"{BASE}/cars/used/sale/{mark.lower()}/{model.lower()}/{o['id']}-{o['hash']}/"
-        city = (o.get("seller", {}).get("location", {}).get("region_info", {}) or {}).get("name", "")
+        loc = o.get("seller", {}).get("location", {}) or {}
+        city = (loc.get("region_info") or {}).get("name", "")
+        coord = loc.get("coord") or {}
         return Listing(
             source="autoru", id=f"{o['id']}-{o['hash']}", url=url,
             brand=MARK_BACK.get(mark, mark.lower()), model=norm_model(vi["model_info"].get("name", model)),
@@ -73,7 +76,7 @@ class AutoRu:
             city=city,
             broken=not state.get("state_not_beaten", True),
             nodocs=o.get("documents", {}).get("pts") == "NO_PTS",
-            extra={"model_code": model},
+            extra={"model_code": model, "lat": coord.get("latitude"), "lon": coord.get("longitude")},
         )
 
     def search(self, brand: str, max_price: int, pages: int, min_year: int | None) -> list[Listing]:
@@ -86,12 +89,24 @@ class AutoRu:
                     "price_to": max_price, "damage_group": "ANY", "customs_state_group": "DOESNT_MATTER",
                     "sort": sort, "page": p, "geo_id": [225],  # 225 = вся Россия
                 }
+                if self.city and self.radius_km:
+                    # Авто.ру знает радиусы 100…500 и 1000 — берём ближайший больший и дорезаем по координатам
+                    body["geo_id"] = [self.city[2]]
+                    body["geo_radius"] = next(r for r in (100, 200, 300, 400, 500, 1000, 2000) if r >= self.radius_km)
                 if min_year:
                     body["year_from"] = min_year
                 offers = self._listing(body)
                 if not offers:
                     break
-                res += [l for l in map(self._to_listing, offers) if l]
+                for l in map(self._to_listing, offers):
+                    if not l:
+                        continue
+                    if self.city and self.radius_km and l.extra.get("lat"):
+                        km = km_between(self.city[3], self.city[4], l.extra["lat"], l.extra["lon"])
+                        if km > self.radius_km:
+                            continue
+                        l.city = f"{l.city} (≈ {int(km)} км)"
+                    res.append(l)
         uniq = {l.id: l for l in res}
         return list(uniq.values())
 

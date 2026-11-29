@@ -72,11 +72,15 @@ class Hunter:
         if cfg["sources"].get("drom"):
             self.sources.append(self.drom)
         if cfg["sources"].get("autoru"):
-            self.autoru = AutoRu(Http(), cfg.get("autoru", {}).get("cookie", ""))
+            self.autoru = AutoRu(Http(), cfg.get("autoru", {}).get("cookie", ""),
+                                 cfg.get("home_city", ""), cfg.get("radius_km", 0))
             self.sources.append(self.autoru)
         if cfg["sources"].get("avito"):
-            from sources.avito import Avito
-            self.sources.append(Avito(headless=False))
+            try:
+                from sources.avito import Avito
+                self.sources.append(Avito(False, cfg.get("home_city", ""), cfg.get("radius_km", 0)))
+            except ImportError:
+                print("[avito] не установлен Playwright: pip install playwright && python -m playwright install chromium")
 
     # «рынок»: сначала по Дрому (у него лучше всего структурированы модели), фолбэк — Авто.ру
     def market(self, l: Listing) -> tuple[int | None, int]:
@@ -150,23 +154,53 @@ class Hunter:
 
     def report(self):
         rows = self.store.all_found()
+        sp = lambda n: f"{n:,}".replace(",", " ")
+        disc = lambda l, m: 100 - l.price * 100 // max(m, 1)
+        # CSV для Excel: ссылка через ГИПЕРССЫЛКА, чтобы кликалась
         with open(os.path.join(HERE, "found.csv"), "w", newline="", encoding="utf-8-sig") as f:
             w = csv.writer(f, delimiter=";")
-            w.writerow(["найдено", "площадка", "авто", "год", "цена", "рынок", "скидка %", "битая", "город", "со слов продавца", "ссылка"])
+            w.writerow(["найдено", "площадка", "авто", "год", "цена", "рынок", "скидка %", "битая", "город",
+                        "со слов продавца", "ссылка"])
             for l, m, ts in rows:
                 w.writerow([datetime.fromtimestamp(ts).strftime("%d.%m %H:%M"), l.source, l.title, l.year, l.price, m,
-                            100 - l.price * 100 // max(m, 1), "да" if l.broken else "", l.city, l.extra.get("note", ""), l.url])
-        trs = "\n".join(
-            f"<tr><td>{datetime.fromtimestamp(ts):%d.%m %H:%M}</td><td>{l.source}</td><td>{html.escape(l.title)}</td>"
-            f"<td>{l.price:,}</td><td>{m:,}</td><td>−{100 - l.price * 100 // max(m, 1)}%</td>"
-            f"<td>{'🔧' if l.broken else ''}</td><td>{html.escape(l.city)}</td><td>{html.escape(l.extra.get('note', ''))}</td>"
-            f"<td><a href='{l.url}' target=_blank>открыть</a></td></tr>".replace(",", " ")
-            for l, m, ts in rows)
-        page = f"""<!doctype html><meta charset=utf-8><title>Car Hunter</title>
-<style>body{{font-family:sans-serif;margin:16px}}table{{border-collapse:collapse;width:100%}}
-td,th{{border-bottom:1px solid #ddd;padding:6px;text-align:left}}</style>
-<h2>Найдено: {len(rows)}</h2><table><tr><th>Когда</th><th>Сайт</th><th>Авто</th><th>Цена ₽</th>
-<th>Рынок ₽</th><th>Ниже</th><th>Битая</th><th>Город</th><th>Со слов продавца</th><th></th></tr>{trs}</table>"""
+                            disc(l, m), "да" if l.broken else "", l.city, l.extra.get("note", ""),
+                            l.url])
+        # Excel-файл с настоящими кликабельными ссылками
+        try:
+            from openpyxl import Workbook
+            from openpyxl.styles import Font
+            wb = Workbook()
+            ws = wb.active
+            ws.title = "Находки"
+            ws.append(["Авто", "Цена ₽", "Рынок ₽", "Ниже %", "Битая", "Город", "Со слов продавца", "Ссылка", "Сайт", "Найдено"])
+            for c in ws[1]:
+                c.font = Font(bold=True)
+            for l, m, ts in rows:
+                ws.append([l.title, l.price, m, disc(l, m), "да" if l.broken else "", l.city,
+                           l.extra.get("note", ""), "открыть", l.source, datetime.fromtimestamp(ts).strftime("%d.%m %H:%M")])
+                for col in (1, 8):
+                    cell = ws.cell(row=ws.max_row, column=col)
+                    cell.hyperlink = l.url
+                    cell.font = Font(color="0563C1", underline="single")
+            for col, wdt in zip("ABCDEFGHIJ", (32, 10, 10, 8, 7, 26, 55, 10, 8, 12)):
+                ws.column_dimensions[col].width = wdt
+            wb.save(os.path.join(HERE, "found.xlsx"))
+        except ImportError:
+            pass
+        cards = "\n".join(f"""<div class="card">
+  <a class="title" href="{html.escape(l.url)}" target="_blank" rel="noopener">{html.escape(l.title)}</a>
+  <div class="price"><b>{sp(l.price)} ₽</b> · рынок ~{sp(m)} ₽ · <span class="d">−{disc(l, m)}%</span>{' · 🔧 битая/не на ходу' if l.broken else ''}</div>
+  <div>{html.escape(l.city)} · {l.source}</div>
+  <div class="note">{html.escape(l.extra.get('note', ''))}</div>
+  <a class="url" href="{html.escape(l.url)}" target="_blank" rel="noopener">{html.escape(l.url)}</a>
+</div>""" for l, m, ts in rows)
+        page = f"""<!doctype html><html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Car Hunter</title>
+<style>body{{font-family:system-ui,sans-serif;margin:16px;background:#fff;color:#111}}
+.card{{border:1px solid #ddd;border-radius:10px;padding:12px;margin:10px 0}}
+.title{{font-size:18px;font-weight:600}} a{{color:#0a58ca}} .d{{color:#198754;font-weight:600}}
+.note{{color:#555;margin:4px 0}} .url{{font-size:13px;word-break:break-all}}</style></head>
+<body><h2>Найдено: {len(rows)}</h2>{cards}</body></html>"""
         with open(os.path.join(HERE, "report.html"), "w", encoding="utf-8") as f:
             f.write(page)
 
@@ -182,7 +216,7 @@ def main():
         print(f"\n=== Проход {datetime.now():%d.%m %H:%M} ===")
         try:
             hits = h.run_once()
-            print(f"Новых находок: {len(hits)}. Отчёт: report.html, found.csv")
+            print(f"Новых находок: {len(hits)}. Отчёт: report.html, found.xlsx")
         except Exception:
             traceback.print_exc()
         if a.once:

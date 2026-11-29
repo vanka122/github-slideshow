@@ -1,4 +1,5 @@
 requests>=2.31
 pyyaml>=6.0
+openpyxl>=3.1
 # только для Авито:
 playwright>=1.45

@@ -9,7 +9,7 @@ import random
 import re
 import time
 
-from common import Listing, norm_model, parse_int
+from common import CITIES, Listing, norm_model, parse_int
 
 BRAND_SLUG = {
     "toyota": "toyota", "honda": "honda", "audi": "audi",
@@ -21,7 +21,8 @@ TITLE_RE = re.compile(r"^(?P<brand>[^,]+?)\s+(?P<model>.+?),\s*(?P<year>\d{4})")
 class Avito:
     name = "avito"
 
-    def __init__(self, headless: bool = False):
+    def __init__(self, headless: bool = False, city: str = "", radius_km: int = 0):
+        self.city, self.radius_km = CITIES.get(city), radius_km
         from playwright.sync_api import sync_playwright  # импорт тут: Авито — опционально
         self._pw = sync_playwright().start()
         self.ctx = self._pw.chromium.launch_persistent_context(
@@ -67,7 +68,11 @@ class Avito:
     def search(self, brand: str, max_price: int, pages: int, min_year: int | None) -> list[Listing]:
         res = {}
         for p in range(1, pages + 1):
-            url = f"https://www.avito.ru/rossiya/avtomobili/{BRAND_SLUG[brand]}?pmax={max_price}&s=104&p={p}"
+            region = self.city[1] if self.city else "rossiya"
+            url = f"https://www.avito.ru/{region}/avtomobili/{BRAND_SLUG[brand]}?pmax={max_price}&s=104&p={p}"
+            if self.city and self.radius_km:
+                # у Авито максимальный радиус в фильтре — 500 км
+                url += f"&radius={min(self.radius_km, 500)}"
             self._open(url)
             items = self._parse(brand)
             if not items:
